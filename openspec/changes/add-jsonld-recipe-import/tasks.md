@@ -34,26 +34,26 @@
 - [x] 3.2 Make `site.fetch()` read a JSON response through the reader before
   `recipe-scrapers`; verify with a stubbed `text/plain` response carrying a node and with
   a broken JSON response that fails with the JSON wording instead of reaching trafilatura
-- [ ] 3.3 Add the `claude` kind to `classify()` and `ClaudeLinkError` in `_run_import`,
+- [x] 3.3 Add the `claude` kind to `classify()` and `ClaudeLinkError` in `_run_import`,
   with the push text from design.md; verify a test shares a `claude.ai/public/artifacts`
   link and sees `202`, no Mealie or HTTP call, a `failed` entry and that push
 
 ## 4. Publish path
 
-- [ ] 4.1 Add `mealie_client.complete(slug, node)`, one PATCH writing `prepTime`,
+- [x] 4.1 Add `mealie_client.complete(slug, node)`, one PATCH writing `prepTime`,
   `performTime` and `totalTime` as German text and `recipeNotes` as `notes`, never
   raising into the import; verify with tests for ISO durations (`PT20M`, `PT1H10M`,
   `PT90M`, `P1DT2H`), for an unparsable value being left out, and for a failing PATCH
   leaving the import `done`
-- [ ] 4.2 In `_publish()`, when `jsonld` is set: no renaming, the original node to
+- [x] 4.2 In `_publish()`, when `jsonld` is set: no renaming, the original node to
   `create_from_jsonld`, `complete`, one `get_recipe` and the picture decision through
   `has_image`; on the `Recipe` path call `complete` with `to_jsonld(recipe)`; verify with
   tests that the node reaching the Mealie stub keeps step names, that `naming.make_name`
   is not called, that a recipe Mealie reports with an image gets no generated picture, and
   that keywords produce no extra tag
-- [ ] 4.3 Map the JSON failure classes in `_describe_source_error` verbatim and verify an
+- [x] 4.3 Map the JSON failure classes in `_describe_source_error` verbatim and verify an
   upload of incomplete JSON fails with its message and makes no LLM call
-- [ ] 4.4 Verify through the existing queue tests' pattern that a JSON upload hitting an
+- [x] 4.4 Verify through the existing queue tests' pattern that a JSON upload hitting an
   unreachable Mealie is parked with its bytes and finishes on retry, and that the same
   bytes twice give "Rezept schon vorhanden"
 

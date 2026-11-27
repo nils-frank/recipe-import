@@ -101,6 +101,20 @@ def image_off(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def mealie_complete_off(monkeypatch):
+    """`mealie_client.complete` trägt nach jedem Anlegen Zeiten und Notizen per PATCH
+    nach (add-jsonld-recipe-import) - ein HTTP-Aufruf auf jedem Weg, der ein Rezept
+    anlegt. Für die Testreihe gilt DESIGN.md §12 "ohne jeden Netzzugriff", deshalb ist er
+    überall ersetzt; die Aufrufe landen in der zurückgegebenen Liste. test_jsonld_import.py
+    prüft die echte Funktion."""
+    import mealie_client
+
+    calls: list[tuple[str, dict]] = []
+    monkeypatch.setattr(mealie_client, "complete", lambda slug, node: calls.append((slug, node)) or False)
+    return calls
+
+
+@pytest.fixture(autouse=True)
 def recipe_still_in_mealie(monkeypatch):
     """`app._notify_if_done` fragt bei einem `done`-Eintrag zuerst bei Mealie nach, ob
     der Slug dort noch existiert. Das ist ein HTTP-Aufruf, und DESIGN.md §12 verlangt

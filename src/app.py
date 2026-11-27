@@ -80,6 +80,18 @@ def _track(task: asyncio.Task) -> None:
 # sind - nach einem Neustart ohne aufbewahrte Uploads, oder wenn das Aufbewahrte fehlt.
 FILE_LOST_MESSAGE = "Der Neustart kam mitten in der Verarbeitung. Bitte die Datei noch einmal teilen."
 
+# Rückmeldung auf einen geteilten Claude-Link (add-jsonld-recipe-import). Der Inhalt liegt
+# hinter einer Cloudflare-Prüfung, die weder dieser Dienst noch der Kurzbefehl besteht;
+# deshalb sagt die Meldung, wie das Rezept stattdessen hereinkommt.
+CLAUDE_LINK_MESSAGE = (
+    "Claude-Links kann ich nicht abrufen. Im Artefakt auf Kopieren tippen und den Text "
+    "teilen, oder die JSON-Datei laden und teilen."
+)
+
+
+class ClaudeLinkError(Exception):
+    """Ein geteilter Link auf claude.ai oder claude.site. Wird vor jedem Abruf geworfen."""
+
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
@@ -291,6 +303,12 @@ def _describe_source_error(exc: Exception) -> str:
     wörtlichen Rückmeldungstext aus DESIGN.md §7 ab. Dispatch über den Klassennamen statt
     über einen Import, siehe Moduldocstring."""
     kind = type(exc).__name__
+    if kind == "ClaudeLinkError":
+        return CLAUDE_LINK_MESSAGE
+    if kind in ("InvalidJsonError", "NoJsonRecipeError", "IncompleteJsonRecipeError"):
+        # Wie NoRecipeFoundError: die Klasse aus sources/jsonld.py trägt den Wortlaut
+        # schon in sich und nennt, was am JSON fehlt.
+        return str(exc)
     if kind == "NoTranscriptError":
         return "Das Video hat keine Untertitel, daraus lässt sich kein Rezept lesen."
     if kind == "ThrottledError":
@@ -531,6 +549,7 @@ async def _run_import(h: str, normalized: str) -> None:
         recipe = None
         slug = None
         mealie_data = None
+        jsonld_node = None
 
         if kind == "site":
             slug = mealie_client.import_url(normalized)
@@ -539,11 +558,14 @@ async def _run_import(h: str, normalized: str) -> None:
             if slug is None:
                 result = site.fetch(normalized)
                 recipe = result.recipe
+                jsonld_node = result.jsonld
                 if recipe is None:
                     recipe = extract_recipe(result.text, normalized)
         elif kind == "youtube":
             result = youtube.fetch(normalized)
             recipe = extract_recipe(result.text, normalized)
+        elif kind == "claude":
+            raise ClaudeLinkError(normalized)
         else:
             # Wird bereits am HTTP-Eingang abgewiesen (400), siehe import_recipe().
             # Diese Verzweigung ist eine Absicherung für den Wiederaufnahme-Pfad beim
@@ -562,7 +584,7 @@ async def _run_import(h: str, normalized: str) -> None:
         _fail_permanently(h, message)
         return
 
-    _publish(h, recipe, slug, normalized, mealie_data)
+    _publish(h, recipe, slug, normalized, mealie_data, jsonld=jsonld_node)
 
 
 def _notify_if_done(h: str) -> bool:
@@ -627,7 +649,9 @@ def _rename_scraped(slug: str, source: str, mealie_data: dict | None) -> tuple[s
         return None, slug
 
 
-def _attach_image(slug: str, title: str, recipe, mealie_data: dict | None) -> bool:
+def _attach_image(
+    slug: str, title: str, recipe, mealie_data: dict | None, ask_mealie: bool = False
+) -> bool:
     """Bildstufe (A19): erzeugt ein Bild und hängt es an das Rezept, wenn es noch keines
     hat. Gibt zurück, ob ein Bild angelegt wurde - danach richtet sich das Tag.
 
@@ -636,8 +660,9 @@ def _attach_image(slug: str, title: str, recipe, mealie_data: dict | None) -> bo
     Import (wie `set_tags` darunter).
 
     Woher "hat schon ein Bild" kommt, hängt am Weg:
-    - `recipe` liegt vor (JSON-LD-Weg, also auch Upload und YouTube): `to_jsonld` kennt
-      kein Bildfeld, das Rezept ist immer ohne Bild.
+    - `recipe` liegt vor und ging über `to_jsonld` an Mealie (Sprachmodell, Scraper,
+      eingebettetes JSON-LD, also auch Upload und YouTube): `to_jsonld` kennt kein
+      Bildfeld, das Rezept ist immer ohne Bild.
     - Mealie hat selbst geschabt: die Antwort liegt als `mealie_data` schon vor
       (geholt von `_reject_if_placeholder`), ein zweiter GET wäre dieselbe Anfrage ein
       zweites Mal. Trägt sie ein Bild, bleibt es stehen - ein von der Quellseite
@@ -645,6 +670,11 @@ def _attach_image(slug: str, title: str, recipe, mealie_data: dict | None) -> bo
     - `mealie_data` fehlt (die Platzhalter-Prüfung hat Mealie nicht erreicht): kein
       Bildaufruf. Bei unbekanntem Stand ist Nichtstun richtig, dieselbe Stelle, an der
       auch die Namensstufe aufgibt.
+
+    - `ask_mealie` ist gesetzt (JSON-LD-Weg, add-jsonld-recipe-import): der Knoten kann
+      ein eigenes `image` mitbringen, das Mealie beim Anlegen geholt hat. Deshalb wird
+      hier einmal nachgefragt statt "ohne Bild" anzunehmen; die Zutaten für den Prompt
+      kommen weiter aus `recipe`.
 
     "Hat schon ein Bild" beantwortet `mealie_client.has_image()` über Mealies
     Mediendatei, nicht über das Feld `image` - warum, steht dort und im Moduldocstring
@@ -658,6 +688,9 @@ def _attach_image(slug: str, title: str, recipe, mealie_data: dict | None) -> bo
 
     try:
         if recipe is not None:
+            if ask_mealie and mealie_client.has_image(mealie_client.get_recipe(slug)):
+                log.info("Rezept %s hat sein Bild aus dem JSON-LD mitgebracht, keine Bilderzeugung", slug)
+                return False
             ingredients = list(recipe.recipeIngredient)
         elif mealie_data is None:
             log.warning("Kein Rezeptinhalt aus Mealie für %s, überspringe die Bildstufe", slug)
@@ -689,6 +722,7 @@ def _publish(
     source: str,
     mealie_data: dict | None = None,
     uploads: list[document.Upload] | None = None,
+    jsonld: dict | None = None,
 ) -> None:
     """Schritte 7 bis 10 des Ablaufs (DESIGN.md §5), gemeinsam für beide Endpunkte.
 
@@ -718,15 +752,28 @@ def _publish(
     `_attach_image` - erst ab da existiert das Rezept sicher, und ein Fehlschlag der
     Stufe kann keinen zweiten Import mehr auslösen. Ob ein Bild entstanden ist,
     entscheidet allein über das zweite Tag; an Rückmeldung und Link ändert sich
-    nichts."""
+    nichts.
+
+    JSON-LD-Weg (add-jsonld-recipe-import): ist `jsonld` gesetzt, geht dieser Knoten an
+    Mealie statt `to_jsonld(recipe)`, damit die Schrittnamen erhalten bleiben, und die
+    Namensstufe entfällt - den Namen hat jemand beim Schreiben des Rezepts gewählt. Auf
+    jedem Weg, auf dem der Dienst das Rezept selbst anlegt, trägt danach
+    `mealie_client.complete` die Zeiten und Notizen nach, die Mealie beim Anlegen
+    verwirft."""
+    created_from = None
     try:
-        if slug is None:
+        if slug is None and jsonld is not None:
+            created_from = jsonld
+            slug = mealie_client.create_from_jsonld(created_from)
+            title = recipe.name
+        elif slug is None:
             new_name = naming.make_name(
                 recipe.name, source, list(recipe.recipeIngredient), list(recipe.recipeInstructions)
             )
             if new_name is not None:
                 recipe = recipe.model_copy(update={"name": new_name})
-            slug = mealie_client.create_from_jsonld(to_jsonld(recipe))
+            created_from = to_jsonld(recipe)
+            slug = mealie_client.create_from_jsonld(created_from)
             title = recipe.name
         else:
             renamed, slug = _rename_scraped(slug, source, mealie_data)
@@ -757,8 +804,13 @@ def _publish(
     # für beide Tags, und die Push-Meldung heisst weiterhin "das Rezept ist fertig" -
     # antippen zeigt es samt Bild. Das kostet bis zu einen Bild-Timeout Wartezeit, wie
     # die Namensstufe zuvor auch.
+    if created_from is not None:
+        # Nach store.finish: ein Fehlschlag hier kann keine Doppelanlage mehr auslösen,
+        # und `complete` wirft ohnehin nie.
+        mealie_client.complete(slug, created_from)
+
     tags = ["auto-import"]
-    if _attach_image(slug, title, recipe, mealie_data):
+    if _attach_image(slug, title, recipe, mealie_data, ask_mealie=jsonld is not None):
         tags.append(IMAGE_TAG)
 
     try:
@@ -807,7 +859,12 @@ async def _run_file_import(h: str, label: str, uploads: list[document.Upload]) -
 
     try:
         result = document.read(uploads)
-        if result.images:
+        if result.recipe is not None:
+            # Ein JSON-LD-Rezept (add-jsonld-recipe-import): fertig gelesen, kein
+            # Sprachmodell.
+            recipe = result.recipe
+            source = "JSON"
+        elif result.images:
             recipe = extract_recipe_from_images(list(result.images), label)
             # Für die Namensstufe zählt die Art der Quelle, nicht der Dateiname: das
             # Modell soll wissen, dass der vorhandene Name von einem Foto stammt und
@@ -828,4 +885,4 @@ async def _run_file_import(h: str, label: str, uploads: list[document.Upload]) -
         _fail_permanently(h, message)
         return
 
-    _publish(h, recipe, None, source, uploads=uploads)
+    _publish(h, recipe, None, source, uploads=uploads, jsonld=result.jsonld)

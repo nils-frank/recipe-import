@@ -73,6 +73,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 
 import requests
 
@@ -176,6 +177,111 @@ def create_from_jsonld(data: dict) -> str:
     slug = resp.json()
     log.info("create_from_jsonld -> slug=%s", slug)
     return slug
+
+
+# Was `create/html-or-json` aus einem JSON-LD-Rezept verwirft, gemessen am 2026-11-27
+# gegen Mealie v3.31.0 (openspec/changes/add-jsonld-recipe-import, design.md): alle drei
+# Zeiten, ob als ISO-Dauer, Liste oder Text, und die Notizen. Ein PATCH danach setzt sie
+# zuverlässig, die Zeiten als Text. Kein Rezept der Anlage trug bis dahin eine Zeit -
+# derselbe Verlust traf auch `totalTime` aus `to_jsonld`.
+_TIME_FIELDS = (("prepTime", "prepTime"), ("cookTime", "performTime"), ("totalTime", "totalTime"))
+
+_ISO_DURATION_RE = re.compile(
+    r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:\d+(?:\.\d+)?S)?)?$"
+)
+
+# Längere Texte sind keine Zeitangabe mehr, sondern ein Satz, der in ein anderes Feld
+# gehört hätte.
+_MAX_TIME_TEXT = 40
+
+NOTE_TITLE = "Hinweis"
+
+
+def _unit(count: int, singular: str, plural: str) -> str:
+    return f"{count} {singular if count == 1 else plural}"
+
+
+def duration_text(value) -> str | None:
+    """ISO-8601-Dauer als deutscher Text, wie Mealie ihn anzeigt: `PT70M` und `PT1H10M`
+    werden "1 Stunde 10 Minuten". Sekunden fallen weg. Ein Text, der keine ISO-Dauer ist ("20
+    Minuten"), geht unverändert durch; alles andere ergibt None."""
+    if not isinstance(value, str) or not value.strip():
+        return None
+    value = value.strip()
+    match = _ISO_DURATION_RE.match(value.upper())
+    if not match:
+        return None if value.upper().startswith("P") or len(value) > _MAX_TIME_TEXT else value
+    days, hours, minutes = (int(match.group(k) or 0) for k in ("days", "hours", "minutes"))
+    # Auf ganze Einheiten bringen: `PT70M` heisst "1 Stunde 10 Minuten", nicht "70 Minuten".
+    total = days * 1440 + hours * 60 + minutes
+    days, rest = divmod(total, 1440)
+    hours, minutes = divmod(rest, 60)
+    parts = []
+    if days:
+        parts.append(_unit(days, "Tag", "Tage"))
+    if hours:
+        parts.append(_unit(hours, "Stunde", "Stunden"))
+    if minutes:
+        parts.append(_unit(minutes, "Minute", "Minuten"))
+    return " ".join(parts) or None
+
+
+def _notes_of(value) -> list[dict]:
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    notes = []
+    for item in value:
+        if isinstance(item, str) and item.strip():
+            notes.append({"title": NOTE_TITLE, "text": item.strip()})
+        elif isinstance(item, dict):
+            text = item.get("text") or item.get("description")
+            if isinstance(text, str) and text.strip():
+                title = item.get("name") if isinstance(item.get("name"), str) else NOTE_TITLE
+                notes.append({"title": title, "text": text.strip()})
+    return notes
+
+
+def completion(node: dict) -> dict:
+    """Der PATCH-Körper für das, was Mealie beim Anlegen aus `node` verworfen hat."""
+    body: dict = {}
+    for source, target in _TIME_FIELDS:
+        text = duration_text(node.get(source))
+        if text:
+            body[target] = text
+    notes = _notes_of(node.get("recipeNotes"))
+    if notes:
+        body["notes"] = notes
+    return body
+
+
+def complete(slug: str, node: dict) -> bool:
+    """Trägt nach dem Anlegen die Zeiten und Notizen aus `node` nach, ein PATCH.
+
+    Wirft nie: das Rezept existiert schon, und fehlende Zeiten sind ein kosmetischer
+    Mangel wie ein fehlendes Tag, kein Grund für einen gescheiterten Import. Gibt zurück,
+    ob etwas geschrieben wurde."""
+    body = completion(node)
+    if not body:
+        return False
+    log.info("PATCH %s/api/recipes/%s %s", MEALIE_URL, slug, sorted(body))
+    try:
+        resp = requests.patch(
+            f"{MEALIE_URL}/api/recipes/{slug}",
+            headers=_HEADERS,
+            json=body,
+            timeout=REQUEST_TIMEOUT,
+        )
+    except requests.RequestException as exc:
+        log.warning("Zeiten und Notizen für %s nicht nachgetragen, Mealie nicht erreichbar: %s", slug, exc)
+        return False
+    if resp.status_code != 200:
+        log.warning(
+            "Zeiten und Notizen für %s nicht nachgetragen: %s %s", slug, resp.status_code, resp.text[:300]
+        )
+        return False
+    return True
 
 
 def _existing_tag_ids() -> dict[str, str]:

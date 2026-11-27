@@ -14,9 +14,20 @@ import re
 from typing import Literal
 from urllib.parse import parse_qsl, urlencode, urlparse, urlunparse
 
-SourceKind = Literal["site", "youtube", "unsupported"]
+SourceKind = Literal["site", "youtube", "claude", "unsupported"]
 
 _YOUTUBE_HOSTS = {"www.youtube.com", "youtube.com", "m.youtube.com", "youtu.be"}
+
+# Claude-Links (Artefakte, geteilte Chats) liefern nur eine Anwendungshuelle; der Inhalt
+# kommt aus einer API hinter einer Cloudflare-Pruefung, gemessen am 2026-11-27: curl und
+# ein Chrome ohne Fenster bekommen 403 (add-jsonld-recipe-import, proposal.md). Deshalb
+# eine eigene Art, die app.py ohne jeden Abruf beantwortet.
+_CLAUDE_DOMAINS = ("claude.ai", "claude.site")
+
+
+def _is_claude_host(host: str) -> bool:
+    host = host.split(":")[0]
+    return any(host == d or host.endswith("." + d) for d in _CLAUDE_DOMAINS)
 
 # utm_* ist ein Praefix (utm_source, utm_medium, ...), die uebrigen sind
 # einzelne bekannte Tracking-Parameter, siehe DESIGN.md Abschnitt 6.
@@ -89,4 +100,6 @@ def classify(url: str) -> SourceKind:
     host = parsed.netloc.lower()
     if host in _YOUTUBE_HOSTS:
         return "youtube"
+    if _is_claude_host(host):
+        return "claude"
     return "site"
