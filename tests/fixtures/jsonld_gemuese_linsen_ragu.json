@@ -1,0 +1,85 @@
+{
+  "@context": "https://schema.org",
+  "@type": "Recipe",
+  "name": "Gemüse-Linsen-Ragù für Lasagne",
+  "description": "Vegetarisches Ragù aus Soffritto, roten Linsen, Pekannüssen, Miso und Parmesanrinde, alkoholfrei mit Traubensaft und Balsamico abgelöscht. Reicht für eine große Lasagne-Form.",
+  "inLanguage": "de",
+  "recipeYield": "6 Portionen",
+  "prepTime": "PT20M",
+  "cookTime": "PT70M",
+  "totalTime": "PT90M",
+  "recipeCategory": "Sauce",
+  "recipeCuisine": "Italienisch",
+  "keywords": "vegetarisch, Lasagne, Ragù, Bolognese, rote Linsen, Pasta",
+  "recipeIngredient": [
+    "60 g Pekannüsse",
+    "30 g Butter",
+    "2 EL Olivenöl",
+    "2 Zwiebeln, fein gewürfelt",
+    "2 Karotten, fein gewürfelt",
+    "2 Stangen Staudensellerie, fein gewürfelt",
+    "1 Petersilienwurzel, fein gewürfelt",
+    "1 Paprika, fein gewürfelt",
+    "1 Bund frische Petersilie, Stängel und Blätter getrennt gehackt",
+    "3 Knoblauchzehen, gehackt",
+    "2 EL Tomatenmark",
+    "1 EL Miso-Paste",
+    "1 TL Paprikapulver, gern geräuchert",
+    "100 ml roter Traubensaft",
+    "2 EL Balsamico, aufgeteilt",
+    "150 g rote Linsen, trocken",
+    "700 g passierte Tomaten",
+    "400 ml Wasser oder Gemüsebrühe",
+    "1 EL Sojasauce",
+    "1 Stück Parmesanrinde (gefroren ist ok)",
+    "2 Lorbeerblätter",
+    "4 Zweige frischer Thymian",
+    "1 EL frischer Oregano, gehackt, aufgeteilt",
+    "100 ml Milch (optional)",
+    "1 TL Salz",
+    "0,5 TL schwarzer Pfeffer"
+  ],
+  "recipeInstructions": [
+    {
+      "@type": "HowToStep",
+      "name": "Pekannüsse rösten",
+      "text": "Pekannüsse in einer trockenen Pfanne bei mittlerer Hitze 2 bis 3 Minuten rösten, bis sie duften. Sofort aus der Pfanne nehmen, sie verbrennen schnell. Abkühlen lassen und grob hacken."
+    },
+    {
+      "@type": "HowToStep",
+      "name": "Gemüse schneiden",
+      "text": "Zwiebeln, Karotten, Sellerie, Petersilienwurzel und Paprika sehr fein würfeln. Petersilienstängel fein hacken, die Blätter separat hacken und beiseitestellen."
+    },
+    {
+      "@type": "HowToStep",
+      "name": "Soffritto anschwitzen",
+      "text": "Butter und Olivenöl in einem großen Topf erhitzen. Gemüse und Petersilienstängel bei mittlerer Hitze 12 bis 15 Minuten braten, bis alles weich ist und am Boden leicht Farbe annimmt. In den letzten 2 Minuten die Pekannüsse unterrühren."
+    },
+    {
+      "@type": "HowToStep",
+      "name": "Tomatenmark, Miso und Paprika rösten",
+      "text": "Tomatenmark, Miso und Knoblauch dazugeben und 2 bis 3 Minuten rösten, bis das Tomatenmark dunkler wird. Paprikapulver erst in den letzten 30 Sekunden zugeben, es verbrennt schnell und wird bitter."
+    },
+    {
+      "@type": "HowToStep",
+      "name": "Ablöschen",
+      "text": "Mit Traubensaft und 1 EL Balsamico ablöschen, den Bodensatz lösen und fast vollständig einkochen lassen."
+    },
+    {
+      "@type": "HowToStep",
+      "name": "Linsen zugeben",
+      "text": "Rote Linsen im Sieb unter kaltem Wasser spülen, bis es klar abläuft. Mit passierten Tomaten, Wasser oder Brühe, Sojasauce, Parmesanrinde, Lorbeer, Thymianzweigen und der Hälfte des Oreganos in den Topf geben und aufkochen."
+    },
+    {
+      "@type": "HowToStep",
+      "name": "Köcheln lassen",
+      "text": "Ohne Deckel bei kleiner Hitze 30 bis 40 Minuten köcheln, regelmäßig umrühren, besonders am Boden, da Linsen und Parmesanrinde gern ansetzen. Wird es zu dick, Wasser nachgießen."
+    },
+    {
+      "@type": "HowToStep",
+      "name": "Fertigstellen",
+      "text": "Parmesanrinde, Lorbeer und Thymianstiele entfernen. Milch einrühren und 5 Minuten weiterköcheln. Restlichen Oregano, Petersilienblätter und 1 EL Balsamico unterrühren, dann erst mit Salz und Pfeffer abschmecken. Für die Lasagne die Sauce eher etwas flüssiger lassen, die Nudelplatten ziehen Flüssigkeit."
+    }
+  ],
+  "recipeNotes": "Salz bewusst reduziert, weil Miso, Sojasauce und Parmesanrinde stark salzen. Schmeckt die Sauce am Ende zu süß, noch einen Schuss Balsamico nachgeben. Muskat kommt in die Béchamel. Am nächsten Tag schmeckt das Ragù noch besser."
+}
