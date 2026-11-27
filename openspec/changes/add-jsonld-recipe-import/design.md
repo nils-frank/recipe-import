@@ -76,6 +76,25 @@ Fence stripping handles exactly one leading line that starts with three backtick
 trailing line of three backticks. Anything more forgiving (prose around the JSON) is out
 of scope; it would be guessing.
 
+### What Mealie keeps, measured on 2026-11-27 (Mealie v3.31.0)
+
+The artifact's node, posted unchanged to `create/html-or-json` and read back:
+
+| Field | After create | After `PATCH /api/recipes/{slug}` |
+|---|---|---|
+| name, description, 26 ingredients, 8 steps | kept | - |
+| `HowToStep` `name` | kept, as the step's `summary` | - |
+| `recipeYield` "6 Portionen" | `recipeServings` 6.0 | - |
+| `prepTime`, `cookTime`, `totalTime` (ISO, list or text) | dropped, all three `None` | `prepTime`, `performTime`, `totalTime` set as text |
+| `recipeNotes` | dropped | `notes` `[{title, text}]` set |
+| `recipeCategory`, `keywords`, `recipeCuisine` | dropped | not attempted, see below |
+| `image` pointing to an unreachable host | create still `201`, no image | - |
+
+The same loss applies to the existing paths: `to_jsonld` sends `totalTime`, and no recipe
+of the 42 in Mealie carries any time. `create/url` on a URL serving the raw node answered
+`400` for both `.json` and `.txt`, so `import_url` returns `None` and such a URL always
+reaches the site branch below.
+
 ### `_publish()` takes the JSON-LD path when `jsonld` is set
 
 When the source result carries `jsonld`:
@@ -83,16 +102,25 @@ When the source result carries `jsonld`:
 1. no `naming.make_name()` call;
 2. `create_from_jsonld(node)` with `@context` and `@type` filled in if missing, and `url`
    left as the node has it;
-3. `get_recipe(slug)` once, and the picture stage decides via `mealie_client.has_image()`
+3. `mealie_client.complete(slug, node)`: one PATCH with the times (ISO 8601 durations
+   written as German text, "1 Stunde 10 Minuten") and the notes Mealie dropped. A failure
+   is logged and leaves the import successful, like a missing tag;
+4. `get_recipe(slug)` once, and the picture stage decides via `mealie_client.has_image()`
    as on the scraped path. This replaces the "recipe path has no image" shortcut, which
-   would be wrong for a node with `image`;
-4. tags: `auto-import` (and `ki-bild` if generated) are added to the tags the created
-   recipe already has, read from the same `get_recipe` answer, instead of replacing them.
+   would be wrong for a node with `image`.
+
+Step 3 also runs on the `Recipe` path for `totalTime`, which fixes the loss measured
+above for the LLM, scraper and embedded JSON-LD paths with the same function.
+
+Categories and keywords are not written. Mealie holds no category at all and only the
+service's own tags; writing them would create a new organizer for every word an author
+chose ("Bolognese", "rote Linsen") and is a decision about how the household organises
+Mealie, not about importing.
 
 Alternative considered: converting through `Recipe` and `to_jsonld` like the other paths.
-It is less code, but drops exactly the fields an authored JSON-LD carries and that Mealie
-can store. Extending `Recipe` instead would change the LLM's structured output schema,
-which is a separate decision with its own cost.
+It is less code, but drops the step names that Mealie does keep from the node. Extending
+`Recipe` instead would change the LLM's structured output schema, which is a separate
+decision with its own cost.
 
 Skipping the renaming stage: the stage exists to clean names that a scraper or a model
 produced (author suffixes, portal names, a missing heading on a photo). A JSON-LD document
@@ -105,9 +133,8 @@ was written as a recipe by someone, and its name is the one they chose.
 if so it returns the reader's result. Errors from the reader propagate, so a URL serving
 broken JSON fails with the JSON wording instead of falling to `trafilatura`.
 
-Mealie's own `import_url` still runs first for every site URL; whether Mealie scrapes a
-raw JSON URL itself is measured in task 1.3. If it does, the recipe takes the existing
-scraped path and this branch is only reached when Mealie gives up.
+Mealie's own `import_url` still runs first for every site URL. For a raw JSON URL it
+answers `400` (measured, see above), so this branch is the normal path for such URLs.
 
 ### Claude links are a kind of their own
 
@@ -137,10 +164,9 @@ Whether "Namen festlegen" survives into the multipart filename is checked on the
 
 ## Risks / Trade-offs
 
-- [Mealie ignores fields the node carries, or rejects a node shape it does not know] →
-  task 1 measures `create/html-or-json` against the live Mealie with the artifact's node
-  before the publish path is built; if a field is rejected, it is dropped in the reader
-  with a comment naming the measurement.
+- [A later Mealie keeps the times itself and the PATCH overwrites them with text] →
+  harmless, the PATCH writes the same durations; the measurement table records the
+  version it was taken against.
 - [A node's `image` URL points to a host Mealie cannot reach] → the picture stage asks
   Mealie's media file, so a failed download simply leads to a generated picture.
 - [Plain text that happens to be a JSON array of strings is uploaded] → it fails with
