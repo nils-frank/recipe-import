@@ -79,15 +79,24 @@ readable. No language model SHALL be called for a JSON-LD import, also not when 
 
 ### Requirement: The JSON-LD recipe reaches Mealie as written
 
-The service SHALL hand the located `Recipe` node to Mealie with its own fields intact,
-including step names, `prepTime`, `cookTime`, `recipeCuisine`, `keywords` and `image`,
-adding only `@context` and `@type` when they are missing. The recipe name SHALL be the
-node's `name` unchanged; the renaming stage SHALL NOT run for a JSON-LD import.
+The recipe in Mealie SHALL carry the node's name, description, yield, ingredients, steps
+with their `HowToStep` names, `prepTime`, `cookTime`, `totalTime` and `recipeNotes`, with
+times shown as German text such as "1 Stunde 10 Minuten". `keywords` and `recipeCategory`
+SHALL NOT create tags or categories. The name SHALL be the node's `name` unchanged; the
+renaming stage SHALL NOT run for a JSON-LD import.
 
 #### Scenario: Fields beyond the service's own model survive
 
-- **WHEN** a JSON-LD recipe with `prepTime`, `cookTime` and `HowToStep` names is imported
-- **THEN** Mealie receives a document carrying those fields as they were uploaded
+- **WHEN** a JSON-LD recipe with `prepTime` `PT20M`, `cookTime` `PT70M`, `HowToStep`
+  names and `recipeNotes` is imported
+- **THEN** the recipe in Mealie shows "20 Minuten" as preparation time, "1 Stunde 10
+  Minuten" as cooking time, each step's name, and the notes
+
+#### Scenario: Keywords do not create tags
+
+- **WHEN** a JSON-LD recipe with `keywords` "vegetarisch, Pasta" is imported
+- **THEN** the recipe carries only the `auto-import` tag and, if a picture was generated,
+  the generated-picture tag
 
 #### Scenario: Name is kept
 
