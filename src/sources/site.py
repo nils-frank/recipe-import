@@ -1,6 +1,7 @@
 """Rezeptquelle fuer gewoehnliche Webseiten.
 
-Drei Stufen, in dieser Reihenfolge (DESIGN.md Abschnitt 6): `recipe-scrapers`
+Ist die Antwort selbst ein JSON-Dokument, liest sie `jsonld.py`, und keine der
+folgenden Stufen laeuft. Sonst drei Stufen, in dieser Reihenfolge (DESIGN.md Abschnitt 6): `recipe-scrapers`
 kennt viele Rezeptseiten direkt und liefert bereits ein vollstaendiges
 `Recipe`. Kennt es die Domain nicht oder bleibt das Ergebnis unvollstaendig,
 wird eingebettetes JSON-LD vom Typ `Recipe` gesucht (`extruct`). Erst wenn
@@ -27,7 +28,7 @@ from recipe_scrapers import (
 )
 
 from schema import Recipe
-from sources import SourceError, SourceResult
+from sources import SourceError, SourceResult, jsonld
 
 log = logging.getLogger(__name__)
 
@@ -41,11 +42,21 @@ USER_AGENT = (
 )
 
 
-def _fetch_html(url: str) -> str:
+def _fetch(url: str) -> requests.Response:
     resp = requests.get(url, headers={"User-Agent": USER_AGENT}, timeout=REQUEST_TIMEOUT)
     log.info("GET %s -> %d (%d bytes)", url, resp.status_code, len(resp.content))
     resp.raise_for_status()
-    return resp.text
+    return resp
+
+
+def _is_json(resp: requests.Response) -> bool:
+    """Eine Antwort, die ein JSON-Dokument ist: am Typ erkannt oder, weil Rohdateien
+    (Gist, Webserver) oft als `text/plain` kommen, am Inhalt. Eine HTML-Seite beginnt nie
+    mit `{` oder `[` und faellt hier nicht hinein."""
+    content_type = (resp.headers.get("Content-Type") or "").split(";")[0].strip().lower()
+    if content_type in ("application/json", "application/ld+json") or content_type.endswith("+json"):
+        return True
+    return jsonld.looks_like_json(resp.content)
 
 
 def _minutes_to_iso8601_duration(minutes) -> str | None:
@@ -104,68 +115,6 @@ def _from_scrapers(html: str, url: str) -> Recipe | None:
         return None
 
 
-def _find_recipe_node(node):
-    """Sucht rekursiv nach einem JSON-LD-Knoten mit @type Recipe, auch innerhalb
-    von @graph-Bloecken, wie sie viele Rezept-Plugins (WordPress u.a.) erzeugen."""
-    if isinstance(node, dict):
-        types = node.get("@type")
-        if isinstance(types, str):
-            types = [types]
-        if isinstance(types, list) and "Recipe" in types:
-            return node
-        graph = node.get("@graph")
-        if isinstance(graph, list):
-            for child in graph:
-                found = _find_recipe_node(child)
-                if found is not None:
-                    return found
-    elif isinstance(node, list):
-        for child in node:
-            found = _find_recipe_node(child)
-            if found is not None:
-                return found
-    return None
-
-
-def _text_of(value) -> str | None:
-    if isinstance(value, str):
-        return value
-    if isinstance(value, dict):
-        return value.get("name") or value.get("text")
-    return None
-
-
-def _list_of_str(value) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [value]
-    if isinstance(value, list):
-        return [s for s in (_text_of(v) for v in value) if s]
-    return []
-
-
-def _instructions_of(value) -> list[str]:
-    if value is None:
-        return []
-    if isinstance(value, str):
-        return [line.strip() for line in value.split("\n") if line.strip()]
-    if isinstance(value, list):
-        steps: list[str] = []
-        for item in value:
-            if isinstance(item, str):
-                steps.append(item)
-            elif isinstance(item, dict):
-                if item.get("@type") == "HowToSection":
-                    steps.extend(_instructions_of(item.get("itemListElement")))
-                else:
-                    text = item.get("text") or item.get("name")
-                    if text:
-                        steps.append(text)
-        return steps
-    return []
-
-
 def _from_jsonld(html: str, url: str) -> Recipe | None:
     try:
         data = extruct.extract(html, base_url=url, syntaxes=["json-ld"], uniform=True)
@@ -175,32 +124,15 @@ def _from_jsonld(html: str, url: str) -> Recipe | None:
 
     node = None
     for block in data.get("json-ld") or []:
-        node = _find_recipe_node(block)
-        if node is not None:
+        nodes = jsonld.find_recipe_nodes(block)
+        if nodes:
+            node = nodes[0]
             break
     if node is None:
         return None
 
-    total_time = node.get("totalTime")
-    if not (isinstance(total_time, str) and total_time.startswith("P")):
-        total_time = None
-
-    recipe_yield = node.get("recipeYield")
-    if isinstance(recipe_yield, list):
-        recipe_yield = recipe_yield[0] if recipe_yield else None
-    recipe_yield = str(recipe_yield) if recipe_yield else None
-
     try:
-        return Recipe(
-            name=_text_of(node.get("name")) or "",
-            recipeIngredient=_list_of_str(node.get("recipeIngredient")),
-            recipeInstructions=_instructions_of(node.get("recipeInstructions")),
-            recipeYield=recipe_yield,
-            totalTime=total_time,
-            description=_text_of(node.get("description")),
-            recipeCategory=_list_of_str(node.get("recipeCategory")),
-            url=url,
-        )
+        return Recipe(**jsonld.recipe_fields(node), url=url)
     except ValidationError as exc:
         log.info("JSON-LD-Rezept fuer %s unvollstaendig (%s)", url, exc)
         return None
@@ -219,7 +151,16 @@ def _from_text(html: str, url: str) -> tuple[str | None, str | None]:
 
 
 def fetch(url: str) -> SourceResult:
-    html = _fetch_html(url)
+    resp = _fetch(url)
+
+    if _is_json(resp):
+        # Ein JSON-LD-Rezept hinter einer URL (add-jsonld-recipe-import). Ein Fehlschlag
+        # beim Lesen geht durch, statt auf trafilatura zu fallen: kaputtes JSON als
+        # Fliesstext ans Sprachmodell zu geben, waere geraten.
+        log.info("site: Antwort ist JSON, lese als JSON-LD (%s)", url)
+        return jsonld.read(resp.content, source_url=url)
+
+    html = resp.text
 
     recipe = _from_scrapers(html, url)
     if recipe is not None:

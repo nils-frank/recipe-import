@@ -106,3 +106,59 @@ def test_content_hash_is_stable_and_sensitive():
     assert document.content_hash(original) == document.content_hash(same_bytes_other_name)
     assert document.content_hash(original) != document.content_hash(changed)
     assert len(document.content_hash(original)) == 16
+
+
+# --- JSON-LD (add-jsonld-recipe-import, Aufgabe 3.1) ---------------------------------
+
+RAGU_BYTES = (FIXTURES_DIR / "jsonld_gemuese_linsen_ragu.json").read_bytes()
+
+
+def test_json_file_is_read_as_jsonld():
+    result = document.read([_upload("gemuese-linsen-ragu.json", "application/json", RAGU_BYTES)])
+
+    assert result.stage == "json"
+    assert result.recipe.name == "Gemüse-Linsen-Ragù für Lasagne"
+    assert result.jsonld["cookTime"] == "PT70M"
+
+
+def test_copied_text_without_name_is_recognised_by_content():
+    """So kommt kopierter Text aus einem Claude-Artefakt an: `text/plain`, Name von der
+    Kurzbefehle-App vergeben."""
+    result = document.read([_upload("Text.txt", "text/plain", RAGU_BYTES)])
+
+    assert result.stage == "json"
+    assert len(result.recipe.recipeIngredient) == 26
+
+
+def test_json_suffix_beats_octet_stream():
+    result = document.read([_upload("rezept.json", "application/octet-stream", RAGU_BYTES)])
+
+    assert result.stage == "json"
+
+
+def test_plain_text_that_is_no_json_is_still_rejected():
+    with pytest.raises(document.UnsupportedFileError, match="Rezepte als JSON"):
+        document.read([_upload("notizen.txt", "text/plain", b"{ 500 g Mehl")])
+
+
+def test_json_together_with_a_photo_is_rejected():
+    with pytest.raises(document.UnsupportedFileError, match="JSON und andere Dateien gemischt"):
+        document.read([
+            _upload("rezept.json", "application/json", RAGU_BYTES),
+            _upload("foto.jpg", "image/jpeg", JPEG_BYTES),
+        ])
+
+
+def test_two_json_files_are_rejected():
+    with pytest.raises(document.UnsupportedFileError, match="Mehrere JSON-Dateien"):
+        document.read([
+            _upload("a.json", "application/json", RAGU_BYTES),
+            _upload("b.json", "application/json", RAGU_BYTES),
+        ])
+
+
+def test_a_jpeg_is_never_sniffed_as_json():
+    """Fuer einen bekannten Typ wird gar nicht in den Inhalt gesehen."""
+    result = document.read([_upload("foto.jpg", "image/jpeg", b'{"@type": "Recipe"}')])
+
+    assert result.stage == "images"

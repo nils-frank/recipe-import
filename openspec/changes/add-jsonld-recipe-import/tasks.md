@@ -15,23 +15,23 @@
 
 ## 2. JSON-LD reader
 
-- [ ] 2.1 Add `src/sources/jsonld.py` with `looks_like_json`, `parse` and the three
+- [x] 2.1 Add `src/sources/jsonld.py` with `looks_like_json`, `parse` and the three
   failure classes from design.md, moving `_find_recipe_node`, `_instructions_of`,
   `_list_of_str` and `_text_of` out of `site.py` (which then imports them); verify
   `tests/test_site.py` still passes unchanged
-- [ ] 2.2 Cover the reader with tests: top level node, array, `@graph`, `HowToSection`,
+- [x] 2.2 Cover the reader with tests: top level node, array, `@graph`, `HowToSection`,
   code fence, byte order mark, no recipe, two recipes, missing name / ingredients / steps,
   broken JSON; verify each failure message names its reason (`pytest tests/test_jsonld.py`)
-- [ ] 2.3 Add the field `jsonld` to `SourceResult` with a default of `None` and verify the
+- [x] 2.3 Add the field `jsonld` to `SourceResult` with a default of `None` and verify the
   suite passes unchanged
 
 ## 3. Entry points
 
-- [ ] 3.1 Teach `document.read()` JSON by declared type, `.json` name or content sniffing
+- [x] 3.1 Teach `document.read()` JSON by declared type, `.json` name or content sniffing
   for otherwise rejected types, rejecting JSON mixed with other files and more than one
   JSON file; verify with tests for `application/json`, `text/plain` without name, and
   JSON plus JPEG
-- [ ] 3.2 Make `site.fetch()` read a JSON response through the reader before
+- [x] 3.2 Make `site.fetch()` read a JSON response through the reader before
   `recipe-scrapers`; verify with a stubbed `text/plain` response carrying a node and with
   a broken JSON response that fails with the JSON wording instead of reaching trafilatura
 - [ ] 3.3 Add the `claude` kind to `classify()` and `ClaudeLinkError` in `_run_import`,

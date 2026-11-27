@@ -1,10 +1,10 @@
-"""Rezeptquelle fuer hochgeladene Dateien (Foto einer Rezeptseite, Screenshot, PDF),
-siehe DESIGN.md §6 (`sources/document.py`, A12) und recipe-import-plan.md,
-Auftragsdetails A12.
+"""Rezeptquelle fuer hochgeladene Dateien (Foto einer Rezeptseite, Screenshot, PDF, ein
+Rezept als schema.org-JSON-LD), siehe DESIGN.md §6 (`sources/document.py`, A12) und
+recipe-import-plan.md, Auftragsdetails A12.
 
 Wie die uebrigen Quellen liest dieses Modul nur: es ruft weder Mealie noch das LLM auf.
-Ein PDF wird zu Rohtext, ein Bild geht unveraendert als Bytes weiter - die Bilderkennung
-selbst macht das Bildmodell in llm.py.
+Ein PDF wird zu Rohtext, ein JSON-LD-Rezept liest `jsonld.py`, ein Bild geht unveraendert
+als Bytes weiter - die Bilderkennung selbst macht das Bildmodell in llm.py.
 
 Bewusst nicht enthalten:
 
@@ -30,11 +30,15 @@ from pypdf import PdfReader
 from pypdf.errors import PdfReadError
 
 import config
-from sources import SourceError, SourceResult
+from sources import SourceError, SourceResult, jsonld
 
 log = logging.getLogger(__name__)
 
 PDF_CONTENT_TYPE = "application/pdf"
+JSON_CONTENT_TYPE = "application/json"
+# Weitere Typen, unter denen ein JSON-Dokument angekuendigt werden kann. Alle werden auf
+# JSON_CONTENT_TYPE abgebildet, damit read() nur einen Wert kennt.
+_JSON_ALIASES = frozenset({JSON_CONTENT_TYPE, "application/ld+json", "text/json"})
 IMAGE_CONTENT_TYPES = frozenset({"image/jpeg", "image/png", "image/webp"})
 
 # Der Kurzbefehl soll HEIC nach JPEG wandeln (DESIGN.md §9). Kommt trotzdem HEIC an, ist
@@ -44,6 +48,8 @@ HEIC_CONTENT_TYPES = frozenset({"image/heic", "image/heif", "image/heic-sequence
 
 _SUFFIX_TO_TYPE = {
     ".pdf": PDF_CONTENT_TYPE,
+    ".json": JSON_CONTENT_TYPE,
+    ".jsonld": JSON_CONTENT_TYPE,
     ".jpg": "image/jpeg",
     ".jpeg": "image/jpeg",
     ".png": "image/png",
@@ -87,17 +93,39 @@ def content_hash(uploads: list[Upload]) -> str:
     return digest.hexdigest()[:16]
 
 
-def _kind(upload: Upload) -> str:
+_KNOWN_KINDS = frozenset({PDF_CONTENT_TYPE, JSON_CONTENT_TYPE}) | IMAGE_CONTENT_TYPES | HEIC_CONTENT_TYPES
+
+
+def _declared_kind(upload: Upload) -> str:
     """Normalisierter Inhaltstyp. Faellt auf die Dateiendung zurueck, weil das
     Teilen-Menue Dateien gelegentlich als `application/octet-stream` schickt."""
     declared = (upload.content_type or "").split(";")[0].strip().lower()
+    if declared in _JSON_ALIASES:
+        return JSON_CONTENT_TYPE
     if declared and declared != "application/octet-stream":
+        # Eine Endung .json schlaegt einen allgemeinen Texttyp: der Kurzbefehl schickt eine
+        # Textvariable als text/plain, auch wenn er sie vorher rezept.json genannt hat.
+        if declared.startswith("text/") and (upload.filename or "").lower().endswith((".json", ".jsonld")):
+            return JSON_CONTENT_TYPE
         return declared
     name = (upload.filename or "").lower()
     for suffix, content_type in _SUFFIX_TO_TYPE.items():
         if name.endswith(suffix):
             return content_type
     return declared or "unbekannt"
+
+
+def _kind(upload: Upload) -> str:
+    """Wie `_declared_kind`, dazu ein Blick auf den Inhalt fuer alles, was sonst als
+    fremder Typ abgewiesen wuerde: kopierter Text aus einem Claude-Artefakt kommt als
+    `text/plain` und mit beliebigem Namen an (add-jsonld-recipe-import). Ein PDF oder Bild
+    wird dabei nie als JSON gelesen, weil fuer diese Typen gar nicht nachgesehen wird."""
+    kind = _declared_kind(upload)
+    if kind in _KNOWN_KINDS:
+        return kind
+    if jsonld.looks_like_json(upload.data):
+        return JSON_CONTENT_TYPE
+    return kind
 
 
 def _read_pdf(upload: Upload) -> SourceResult:
@@ -147,12 +175,23 @@ def read(uploads: list[Upload]) -> SourceResult:
         )
 
     unknown = [(u.filename, k) for u, k in zip(uploads, kinds, strict=True)
-               if k != PDF_CONTENT_TYPE and k not in IMAGE_CONTENT_TYPES]
+               if k not in (PDF_CONTENT_TYPE, JSON_CONTENT_TYPE) and k not in IMAGE_CONTENT_TYPES]
     if unknown:
         name, kind = unknown[0]
         raise UnsupportedFileError(
-            f"{name} ist vom Typ {kind}. Ich lese PDF, JPEG, PNG und WebP."
+            f"{name} ist vom Typ {kind}. Ich lese PDF, JPEG, PNG, WebP und Rezepte als JSON."
         )
+
+    # Ein JSON-LD-Rezept steht fuer sich wie ein PDF: zusammen mit anderen Dateien waere
+    # unklar, welche das Rezept ist, und mehrere JSON-Dateien waeren mehrere Rezepte.
+    jsons = [u for u, k in zip(uploads, kinds, strict=True) if k == JSON_CONTENT_TYPE]
+    if jsons and len(jsons) < len(uploads):
+        raise UnsupportedFileError("JSON und andere Dateien gemischt. Bitte getrennt teilen.")
+    if len(jsons) > 1:
+        raise UnsupportedFileError("Mehrere JSON-Dateien auf einmal. Bitte eine nach der anderen teilen.")
+    if jsons:
+        log.info("document: %s als JSON-LD gelesen", jsons[0].filename)
+        return jsonld.read(jsons[0].data)
 
     pdfs = [u for u, k in zip(uploads, kinds, strict=True) if k == PDF_CONTENT_TYPE]
     images = [u for u, k in zip(uploads, kinds, strict=True) if k in IMAGE_CONTENT_TYPES]
