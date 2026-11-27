@@ -1,7 +1,7 @@
 # recipe-import
 
-A FastAPI service that takes a recipe URL (or a photo/PDF of one) and creates the
-recipe in [Mealie](https://mealie.io/), with an LLM fallback for anything the
+A FastAPI service that takes a recipe URL (or a photo/PDF of one, or a schema.org
+JSON-LD recipe) and creates the recipe in [Mealie](https://mealie.io/), with an LLM fallback for anything the
 structured scrapers can't parse.
 
 Runs as a small self-hosted service (originally built to sit next to a homelab Mealie
@@ -32,8 +32,8 @@ never pay for a model call.
    instead of treating it as a successful import.
 5. **Write to Mealie** - via JSON-LD import, or by renaming what Mealie scraped itself
    (`src/mealie_client.py`).
-6. **Generate a picture, but only if there is none** - three of the four paths create a
-   recipe with no image at all. Those get one generated from the recipe's own content
+6. **Generate a picture, but only if there is none** - most paths create a recipe with
+   no image at all. Those get one generated from the recipe's own content
    and uploaded (`src/image.py`). A photo Mealie scraped from the source page is never
    replaced, and a recipe that got a generated picture carries a `ki-bild` tag so it
    stays clear which pictures show the actual dish. The stage walks an ordered chain of
@@ -55,13 +55,28 @@ never pay for a model call.
 See `DESIGN.md` for the full design record, including things that were tried and
 rejected.
 
+## Recipes that already are JSON-LD
+
+A recipe that exists as schema.org `Recipe` JSON-LD - for example one that Claude wrote
+into an artifact - goes to Mealie without a model call. Upload it to `/import/file` as a
+`.json` file or as copied text: the service recognises JSON by its content, since text
+from the share sheet arrives as `text/plain`. A URL that serves such a document (a raw
+gist) is read the same way. The node is handed to Mealie as written, so step names
+survive and the name is kept as the author chose it; preparation, cooking and total time
+and `recipeNotes`, which Mealie drops when it creates the recipe, are written with one
+`PATCH` afterwards. Incomplete JSON fails with a message naming the missing part.
+
+A `claude.ai` link itself cannot be imported. The artifact's content sits behind a
+Cloudflare challenge that neither this service nor the shortcut can pass, so the person
+gets a push saying to copy the JSON or share the downloaded file instead.
+
 ## Endpoints
 
 | Path | Method | Purpose |
 |---|---|---|
 | `/healthz` | GET | liveness check |
 | `/import` | POST | `{"url": "..."}` - accepts an import from a URL |
-| `/import/file` | POST | multipart upload - accepts an import from a photo/PDF, bearer-token protected (`IMPORT_TOKEN`) |
+| `/import/file` | POST | multipart upload - accepts an import from a photo, a PDF or a schema.org JSON-LD recipe, bearer-token protected (`IMPORT_TOKEN`) |
 
 Imports are accepted and processed in the background; the caller gets a `202` and finds
 out the result via the Home Assistant push notification.

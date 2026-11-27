@@ -59,7 +59,7 @@
 
 ## 5. Documentation and shortcut
 
-- [ ] 5.1 Update `DESIGN.md` §5 (JSON flow), §6 (`jsonld.py`, `document.py`, `classify`),
+- [x] 5.1 Update `DESIGN.md` §5 (JSON flow), §6 (`jsonld.py`, `document.py`, `classify`),
   §7 (the new messages) and §9 (shortcut branch), and `README.md`; verify no section still
   says uploads are only PDF and images
 - [ ] 5.2 In the homelab repository, update `setup-kurzbefehl.md` with the Text input type,
