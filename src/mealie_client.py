@@ -181,49 +181,42 @@ def create_from_jsonld(data: dict) -> str:
 
 # Was `create/html-or-json` aus einem JSON-LD-Rezept verwirft, gemessen am 2026-11-27
 # gegen Mealie v3.31.0 (openspec/changes/add-jsonld-recipe-import, design.md): alle drei
-# Zeiten, ob als ISO-Dauer, Liste oder Text, und die Notizen. Ein PATCH danach setzt sie
-# zuverlässig, die Zeiten als Text. Kein Rezept der Anlage trug bis dahin eine Zeit -
-# derselbe Verlust traf auch `totalTime` aus `to_jsonld`.
-_TIME_FIELDS = (("prepTime", "prepTime"), ("cookTime", "performTime"), ("totalTime", "totalTime"))
-
-_ISO_DURATION_RE = re.compile(
-    r"^P(?:(?P<days>\d+)D)?(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:\d+(?:\.\d+)?S)?)?$"
+# Zeiten, ob als ISO-Dauer, Liste oder Text, und die Notizen. Kein Rezept der Anlage trug
+# bis dahin eine Zeit - derselbe Verlust traf auch `totalTime` aus `to_jsonld`.
+#
+# Geschrieben werden die Sekundenfelder, nicht die Textfelder: ein PATCH auf `totalTime`
+# mit "1 Stunde 30 Minuten" zeigte Mealie als "1 Stunde, 30 Minuten 1 Stunde 30 Minuten"
+# an, seine eigene Lesart und den Text hintereinander. Mit nur `totalTimeSeconds` steht
+# dort "1 Stunde, 30 Minuten", in der Sprache der Oberfläche. Am selben Tag im Browser
+# nachgesehen.
+_TIME_FIELDS = (
+    ("prepTime", "prepTimeSeconds"),
+    ("cookTime", "performTimeSeconds"),
+    ("totalTime", "totalTimeSeconds"),
 )
 
-# Längere Texte sind keine Zeitangabe mehr, sondern ein Satz, der in ein anderes Feld
-# gehört hätte.
-_MAX_TIME_TEXT = 40
+_ISO_DURATION_RE = re.compile(
+    r"^P(?:(?P<days>\d+)D)?"
+    r"(?:T(?:(?P<hours>\d+)H)?(?:(?P<minutes>\d+)M)?(?:(?P<seconds>\d+)(?:\.\d+)?S)?)?$"
+)
 
 NOTE_TITLE = "Hinweis"
 
 
-def _unit(count: int, singular: str, plural: str) -> str:
-    return f"{count} {singular if count == 1 else plural}"
-
-
-def duration_text(value) -> str | None:
-    """ISO-8601-Dauer als deutscher Text, wie Mealie ihn anzeigt: `PT70M` und `PT1H10M`
-    werden "1 Stunde 10 Minuten". Sekunden fallen weg. Ein Text, der keine ISO-Dauer ist ("20
-    Minuten"), geht unverändert durch; alles andere ergibt None."""
-    if not isinstance(value, str) or not value.strip():
+def duration_seconds(value) -> int | None:
+    """ISO-8601-Dauer in Sekunden: `PT1H10M` wird 4200. Alles, was keine solche Dauer ist,
+    auch ein Text wie "20 Minuten", ergibt None und wird nicht geschrieben - schema.org
+    verlangt die ISO-Form, und ein geratener Wert wäre schlechter als keiner."""
+    if not isinstance(value, str):
         return None
-    value = value.strip()
-    match = _ISO_DURATION_RE.match(value.upper())
+    match = _ISO_DURATION_RE.match(value.strip().upper())
     if not match:
-        return None if value.upper().startswith("P") or len(value) > _MAX_TIME_TEXT else value
-    days, hours, minutes = (int(match.group(k) or 0) for k in ("days", "hours", "minutes"))
-    # Auf ganze Einheiten bringen: `PT70M` heisst "1 Stunde 10 Minuten", nicht "70 Minuten".
-    total = days * 1440 + hours * 60 + minutes
-    days, rest = divmod(total, 1440)
-    hours, minutes = divmod(rest, 60)
-    parts = []
-    if days:
-        parts.append(_unit(days, "Tag", "Tage"))
-    if hours:
-        parts.append(_unit(hours, "Stunde", "Stunden"))
-    if minutes:
-        parts.append(_unit(minutes, "Minute", "Minuten"))
-    return " ".join(parts) or None
+        return None
+    days, hours, minutes, seconds = (
+        int(match.group(k) or 0) for k in ("days", "hours", "minutes", "seconds")
+    )
+    total = ((days * 24 + hours) * 60 + minutes) * 60 + seconds
+    return total or None
 
 
 def _notes_of(value) -> list[dict]:
@@ -247,9 +240,9 @@ def completion(node: dict) -> dict:
     """Der PATCH-Körper für das, was Mealie beim Anlegen aus `node` verworfen hat."""
     body: dict = {}
     for source, target in _TIME_FIELDS:
-        text = duration_text(node.get(source))
-        if text:
-            body[target] = text
+        seconds = duration_seconds(node.get(source))
+        if seconds:
+            body[target] = seconds
     notes = _notes_of(node.get("recipeNotes"))
     if notes:
         body["notes"] = notes

@@ -85,7 +85,7 @@ The artifact's node, posted unchanged to `create/html-or-json` and read back:
 | name, description, 26 ingredients, 8 steps | kept | - |
 | `HowToStep` `name` | kept, as the step's `summary` | - |
 | `recipeYield` "6 Portionen" | `recipeServings` 6.0 | - |
-| `prepTime`, `cookTime`, `totalTime` (ISO, list or text) | dropped, all three `None` | `prepTime`, `performTime`, `totalTime` set as text |
+| `prepTime`, `cookTime`, `totalTime` (ISO, list or text) | dropped, all three `None` | `prepTimeSeconds`, `performTimeSeconds`, `totalTimeSeconds` set |
 | `recipeNotes` | dropped | `notes` `[{title, text}]` set |
 | `recipeCategory`, `keywords`, `recipeCuisine` | dropped | not attempted, see below |
 | `image` pointing to an unreachable host | create still `201`, no image | - |
@@ -102,9 +102,12 @@ When the source result carries `jsonld`:
 1. no `naming.make_name()` call;
 2. `create_from_jsonld(node)` with `@context` and `@type` filled in if missing, and `url`
    left as the node has it;
-3. `mealie_client.complete(slug, node)`: one PATCH with the times (ISO 8601 durations
-   written as German text, "1 Stunde 10 Minuten") and the notes Mealie dropped. A failure
-   is logged and leaves the import successful, like a missing tag;
+3. `mealie_client.complete(slug, node)`: one PATCH with the times (ISO 8601 durations as
+   `*TimeSeconds`) and the notes Mealie dropped. A failure is logged and leaves the import
+   successful, like a missing tag. The text fields `prepTime` and so on were tried first:
+   Mealie then showed "1 Stunde, 30 Minuten 1 Stunde 30 Minuten", its own reading followed
+   by the text. With only the seconds it shows "1 Stunde, 30 Minuten", checked in the
+   browser on 2026-11-27. A time that is not an ISO duration is left out;
 4. `get_recipe(slug)` once, and the picture stage decides via `mealie_client.has_image()`
    as on the scraped path. This replaces the "recipe path has no image" shortcut, which
    would be wrong for a node with `image`.
@@ -164,9 +167,9 @@ Whether "Namen festlegen" survives into the multipart filename is checked on the
 
 ## Risks / Trade-offs
 
-- [A later Mealie keeps the times itself and the PATCH overwrites them with text] →
-  harmless, the PATCH writes the same durations; the measurement table records the
-  version it was taken against.
+- [A later Mealie keeps the times itself and the PATCH writes them again] → harmless, the
+  PATCH writes the same durations; the measurement table records the version it was taken
+  against.
 - [A node's `image` URL points to a host Mealie cannot reach] → the picture stage asks
   Mealie's media file, so a failed download simply leads to a generated picture.
 - [Plain text that happens to be a JSON array of strings is uploaded] → it fails with

@@ -305,43 +305,43 @@ def real_complete(monkeypatch):
     return sent
 
 
-def test_complete_writes_times_as_german_text_and_the_notes(real_complete):
+def test_complete_writes_times_as_seconds_and_the_notes(real_complete):
     assert mealie_client.complete("ragu", RAGU) is True
 
     body = real_complete[0]["json"]
     assert real_complete[0]["url"].endswith("/api/recipes/ragu")
-    assert body["prepTime"] == "20 Minuten"
-    assert body["performTime"] == "1 Stunde 10 Minuten"
-    assert body["totalTime"] == "1 Stunde 30 Minuten"
+    assert body["prepTimeSeconds"] == 20 * 60
+    assert body["performTimeSeconds"] == 70 * 60
+    assert body["totalTimeSeconds"] == 90 * 60
     assert body["notes"] == [{"title": mealie_client.NOTE_TITLE, "text": RAGU["recipeNotes"].strip()}]
-    assert set(body) == {"prepTime", "performTime", "totalTime", "notes"}
+    # Die Textfelder bleiben leer: Mealie zeigte sonst beide Angaben hintereinander.
+    assert set(body) == {"prepTimeSeconds", "performTimeSeconds", "totalTimeSeconds", "notes"}
 
 
 def test_complete_sends_nothing_when_there_is_nothing_to_add(real_complete):
-    assert mealie_client.complete("x", {"name": "Ohne Zeiten", "totalTime": "Pkaputt"}) is False
+    assert mealie_client.complete("x", {"name": "Ohne Zeiten", "totalTime": "20 Minuten"}) is False
     assert real_complete == []
 
 
 @pytest.mark.parametrize(
     ("value", "expected"),
     [
-        ("PT20M", "20 Minuten"),
-        ("PT1M", "1 Minute"),
-        ("PT1H10M", "1 Stunde 10 Minuten"),
-        ("PT70M", "1 Stunde 10 Minuten"),
-        ("PT2H", "2 Stunden"),
-        ("P1DT2H", "1 Tag 2 Stunden"),
-        ("pt15m", "15 Minuten"),
-        ("PT45S", None),
+        ("PT20M", 1200),
+        ("PT1H10M", 4200),
+        ("PT70M", 4200),
+        ("P1DT2H", 93600),
+        ("pt15m", 900),
+        ("PT45S", 45),
+        ("PT0S", None),
         ("Pkaputt", None),
-        ("20 Minuten", "20 Minuten"),
+        ("20 Minuten", None),
         ("", None),
         (None, None),
         (30, None),
     ],
 )
-def test_duration_text(value, expected):
-    assert mealie_client.duration_text(value) == expected
+def test_duration_seconds(value, expected):
+    assert mealie_client.duration_seconds(value) == expected
 
 
 @pytest.mark.parametrize("failure", ["status", "unreachable"])
