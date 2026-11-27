@@ -40,11 +40,11 @@
 
 ## 4. Publish path
 
-- [x] 4.1 Add `mealie_client.complete(slug, node)`, one PATCH writing `prepTime`,
-  `performTime` and `totalTime` as German text and `recipeNotes` as `notes`, never
-  raising into the import; verify with tests for ISO durations (`PT20M`, `PT1H10M`,
-  `PT90M`, `P1DT2H`), for an unparsable value being left out, and for a failing PATCH
-  leaving the import `done`
+- [x] 4.1 Add `mealie_client.complete(slug, node)`, one PATCH writing
+  `prepTimeSeconds`, `performTimeSeconds` and `totalTimeSeconds` and `recipeNotes` as
+  `notes`, never raising into the import; verify with tests for ISO durations (`PT20M`,
+  `PT1H10M`, `PT70M`, `P1DT2H`), for a non-ISO value being left out, and for a failing
+  PATCH leaving the import `done`
 - [x] 4.2 In `_publish()`, when `jsonld` is set: no renaming, the original node to
   `create_from_jsonld`, `complete`, one `get_recipe` and the picture decision through
   `has_image`; on the `Recipe` path call `complete` with `to_jsonld(recipe)`; verify with
@@ -70,9 +70,11 @@
 
 - [ ] 6.1 Run `pytest -q` and `ruff check .` and verify both pass
 - [ ] 6.2 Run `openspec validate add-jsonld-recipe-import --strict` and verify it passes
-- [ ] 6.3 Run the service locally against the live Mealie with a stubbed LLM disabled,
-  upload the artifact's JSON as `text/plain`, and verify the recipe appears in Mealie with
-  its step names and times; delete it afterwards
+- [x] 6.3 Run the changed code in a one-off container on the host against the live
+  Mealie, with the push replaced and the picture stage off, upload the artifact's JSON as
+  `text/plain`, and verify in the browser that the recipe shows its step names, each time
+  once and the note; share the artifact link and verify the push text; delete the recipe
+  afterwards
 
 ## Workflow follow-up
 

@@ -80,8 +80,8 @@ readable. No language model SHALL be called for a JSON-LD import, also not when 
 ### Requirement: The JSON-LD recipe reaches Mealie as written
 
 The recipe in Mealie SHALL carry the node's name, description, yield, ingredients, steps
-with their `HowToStep` names, `prepTime`, `cookTime`, `totalTime` and `recipeNotes`, with
-times shown as German text such as "1 Stunde 10 Minuten". `keywords` and `recipeCategory`
+with their `HowToStep` names, `prepTime`, `cookTime`, `totalTime` and `recipeNotes`, each
+time shown once, as a duration Mealie formats itself. `keywords` and `recipeCategory`
 SHALL NOT create tags or categories. The name SHALL be the node's `name` unchanged; the
 renaming stage SHALL NOT run for a JSON-LD import.
 
@@ -89,8 +89,8 @@ renaming stage SHALL NOT run for a JSON-LD import.
 
 - **WHEN** a JSON-LD recipe with `prepTime` `PT20M`, `cookTime` `PT70M`, `HowToStep`
   names and `recipeNotes` is imported
-- **THEN** the recipe in Mealie shows "20 Minuten" as preparation time, "1 Stunde 10
-  Minuten" as cooking time, each step's name, and the notes
+- **THEN** the recipe in Mealie shows 20 minutes as preparation time and 1 hour 10
+  minutes as cooking time, each once, plus each step's name and the notes
 
 #### Scenario: Keywords do not create tags
 
