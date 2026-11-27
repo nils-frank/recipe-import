@@ -16,7 +16,7 @@ Stand: 2026-08-24.
 Was aus dem Teilen-Menü von iPhone oder Mac kommt, erzeugt ohne weitere Interaktion ein
 Rezept in Mealie. Rückmeldung per Push und in der Home-Assistant-Oberfläche.
 
-Drei Eingangsarten, ein Kurzbefehl (§9):
+Fünf Eingangsarten, ein Kurzbefehl (§9):
 
 | Eingang | Weg | Quelle |
 |---|---|---|
@@ -24,9 +24,17 @@ Drei Eingangsarten, ein Kurzbefehl (§9):
 | YouTube-Video | HA-Webhook, `POST /import` | `sources/youtube.py` |
 | Bild (Foto einer Rezeptseite, Screenshot) | direkt, `POST /import/file` | `sources/document.py` plus Bildmodell |
 | PDF | direkt, `POST /import/file` | `sources/document.py` |
+| Rezept als schema.org-JSON-LD (Datei oder kopierter Text, etwa aus einem Claude-Artefakt) | direkt, `POST /import/file` | `sources/document.py` plus `sources/jsonld.py` |
+| URL, die JSON-LD ausliefert (Gist, Rohdatei) | HA-Webhook, `POST /import` | `sources/site.py` plus `sources/jsonld.py` |
+
+Ein Link auf `claude.ai` oder `claude.site` wird nicht abgerufen: der Inhalt eines
+Artefakts liegt hinter einer Cloudflare-Prüfung, die weder dieser Dienst noch der
+Kurzbefehl besteht (gemessen am 2026-11-27, `openspec/changes/add-jsonld-recipe-import`).
+Die Rückmeldung sagt stattdessen, wie das Rezept hereinkommt (§7).
 
 **Nicht-Ziele in Phase 1:** kein Whisper, keine Audio- oder Videoanalyse, kein
-Instagram (gestrichen am 2026-08-23, siehe Plan §2.10), kein Freitext-Eingang, kein Reverse Proxy, kein HTTPS, keine Weboberfläche, kein
+Instagram (gestrichen am 2026-08-23, siehe Plan §2.10), kein Freitext-Eingang (kopiertes
+JSON-LD ist strukturiert und zählt nicht dazu), kein Reverse Proxy, kein HTTPS, keine Weboberfläche, kein
 Mehrbenutzerbetrieb.
 
 "Keine Queue" ist am 2026-09-20 aus dieser Liste gestrichen worden (Änderung A20,
@@ -243,11 +251,20 @@ angetippte Rezept vollständig ist und beide Tags in ein einziges PATCH passen.
 1. content_hash(dateien)                    document.py    -> derselbe Hash-Raum wie URLs
 2. store.find(hash) -> vorhanden?           store.py       -> Rückmeldung mit altem Link, Ende
 3. store.start(hash, "datei:<name>")        store.py
-4. document.read(dateien)                   document.py    -> Rohtext (PDF) oder Bilder
+4. document.read(dateien)                   document.py    -> Rohtext (PDF), Bilder oder
+                                                              ein Recipe samt JSON-LD-Knoten
+5j. JSON:  kein Sprachmodell, weiter bei 7 ohne Namensstufe, Mealie bekommt den Knoten
 5a. PDF:   llm.extract_recipe(text, quelle)
 5b. Bild:  llm.extract_recipe_from_images(bilder, quelle)
 6. weiter wie oben ab Schritt 6b (Namensstufe, Mealie, store, Rückmeldung)
 ```
+
+Nach Schritt 7 trägt `mealie_client.complete()` auf jedem Weg, auf dem der Dienst das
+Rezept selbst anlegt, die Zeiten (`*TimeSeconds`) und Notizen nach, die Mealie beim
+Anlegen aus dem JSON-LD verwirft. Ein Fehlschlag dort ist kosmetisch wie bei `set_tags`.
+Liefert eine URL in 5b ein JSON-Dokument statt HTML, liest es `sources/jsonld.py` nach
+denselben Regeln wie eine hochgeladene JSON-Datei. Eine URL der Art `claude` endet nach
+Schritt 4 ohne jeden Abruf mit der Rückmeldung aus §7.
 
 Bei jedem Fehlschlag: `store.fail(hash, fehlertext)` und eine Rückmeldung, die einen
 Menschen in die Lage versetzt zu verstehen, woran es lag. Nie ein stiller Abbruch.
@@ -291,7 +308,7 @@ ausschliesslich auf sie verlassen.
 ### `src/classify.py` (A1)
 
 ```python
-SourceKind = Literal["site", "youtube", "unsupported"]
+SourceKind = Literal["site", "youtube", "claude", "unsupported"]
 
 def classify(url: str) -> SourceKind
 def normalize_url(url: str) -> str
@@ -302,8 +319,9 @@ def url_hash(url: str) -> str          # sha256 der normalisierten URL, hex, 16 
 abschliessenden Schrägstrich. YouTube-URLs werden auf `https://www.youtube.com/watch?v=<ID>`
 vereinheitlicht, inklusive `youtu.be`, `/shorts/` und `m.youtube.com`.
 
-`classify` erkennt YouTube an der Domain, alles andere mit `http`- oder `https`-Schema
-als `site`, alles übrige als `unsupported`. Eine Instagram-Adresse ist damit `site` und
+`classify` erkennt YouTube an der Domain, `claude.ai` und `claude.site` samt
+Subdomains als `claude`, alles andere mit `http`- oder `https`-Schema als `site`, alles
+übrige als `unsupported`. Eine Instagram-Adresse ist damit `site` und
 scheitert dort mit der gewöhnlichen Meldung "kein Rezept gefunden" - gewollt, siehe Plan
 §2.10.
 
@@ -315,8 +333,9 @@ class SourceResult:
     recipe: Recipe | None    # gefüllt, wenn ohne LLM lösbar
     text: str | None         # Rohtext für die LLM-Stufe, wenn recipe None ist
     title: str | None
-    stage: str               # "scrapers" | "jsonld" | "text" | "transcript" | "caption" | "pdf" | "images"
+    stage: str               # "scrapers" | "jsonld" | "text" | "transcript" | "caption" | "pdf" | "images" | "json"
     images: tuple[bytes, ...] = ()   # nur document.py, JPEG/PNG für das Bildmodell
+    jsonld: dict | None = None       # nur jsonld.py, der Recipe-Knoten, wie er an Mealie geht
 
 def fetch(url: str) -> SourceResult
 ```
@@ -329,6 +348,10 @@ Diese Module rufen **niemals** Mealie oder das LLM auf. Sie lesen nur.
 
 **`site.py`, Reihenfolge:**
 
+0. Ist die Antwort ein JSON-Dokument (Typ `application/json` oder `+json`, sonst am
+   Inhalt erkannt), liest sie `jsonld.py`, `stage="json"`, und keine der folgenden
+   Stufen läuft. Kaputtes JSON scheitert mit der JSON-Meldung, statt an `trafilatura`
+   zu gehen.
 1. `recipe-scrapers` für die URL. Trifft die Bibliothek die Domain, wird das Ergebnis
    nach `Recipe` abgebildet, `stage="scrapers"`.
 2. Sonst HTML holen und mit `extruct` nach eingebettetem JSON-LD vom Typ `Recipe`
@@ -395,11 +418,43 @@ def read(uploads: list[Upload]) -> SourceResult
 - **HEIC wird nicht angenommen.** Der Kurzbefehl wandelt vorher nach JPEG (§9). Grund:
   eine HEIC-Umwandlung im Dienst hiesse eine weitere Systembibliothek im Image, und das
   Gerät, das das Foto gemacht hat, kann es ohnehin verlustfrei selbst.
+- **JSON** (`application/json`, `application/ld+json`, Endung `.json`, oder ein anderer
+  sonst abgewiesener Typ, dessen Inhalt ein JSON-Objekt oder eine JSON-Liste ist):
+  `sources/jsonld.py` liest genau einen Knoten vom Typ `Recipe`, `stage="json"`, mit
+  `recipe` und `jsonld` gesetzt. Kopierter Text kommt als `text/plain` mit beliebigem
+  Namen an, deshalb die Erkennung am Inhalt. PDF und Bilder werden nie als JSON gelesen.
+  JSON zusammen mit anderen Dateien oder mehrere JSON-Dateien: `SourceError`.
 - Andere Inhaltstypen: `SourceError`.
 - Mehrere Bilder derselben Anfrage gehören zu einem Rezept (Vorder- und Rückseite einer
   Seite) und gehen gemeinsam in einen einzigen LLM-Aufruf.
 
 Dieses Modul ruft weder Mealie noch das LLM auf. Es liest nur.
+
+### `src/sources/jsonld.py` (add-jsonld-recipe-import)
+
+```python
+def looks_like_json(data: bytes | str) -> bool
+def read(data: bytes | str, source_url: str | None = None) -> SourceResult
+def find_recipe_nodes(node) -> list[dict]           # auch für JSON-LD in HTML (site.py)
+def recipe_fields(node: dict) -> dict               # Felder für Recipe, ebenso
+```
+
+- Eine Byte-Order-Mark und ein einzelner umschliessender Markdown-Codeblock werden
+  übergangen, mehr Nachsicht nicht.
+- Genau ein Knoten vom Typ `Recipe`, auf oberster Ebene, in einer Liste oder in
+  `@graph`. Keiner oder mehrere: `NoJsonRecipeError`.
+- Name, Zutaten und Schritte (Text, `HowToStep`, `HowToSection`) müssen da sein, sonst
+  `IncompleteJsonRecipeError` mit dem fehlenden Teil im Text. Kein lesbares JSON:
+  `InvalidJsonError`. Alle drei tragen die Rückmeldung wörtlich (§7).
+- Kein Sprachmodell, auch nicht im Fehlerfall: ein JSON-LD-Rezept hat jemand
+  geschrieben, Lücken zu füllen wäre Raten.
+- `source_url` landet als `url` im Knoten, wenn er keine eigene nennt.
+
+Der Knoten geht unverändert an Mealie, nicht `to_jsonld(recipe)`: Mealie übernimmt die
+`HowToStep`-Namen als Kurztitel der Schritte. Die Namensstufe (A18) läuft für diesen Weg
+nicht, und die Bildstufe fragt Mealie, ob der Knoten ein Bild mitgebracht hat.
+Stichwörter und Kategorien werden nicht geschrieben: Mealie führt keine Kategorien, und
+jedes Wort eines Autors wäre ein neues Schlagwort.
 
 ### `src/llm.py` und `src/prompts.py` (A2)
 
@@ -560,7 +615,13 @@ def rename(slug: str, name: str) -> None          # PATCH /api/recipes/{slug}, n
 def recipe_texts(recipe: dict) -> tuple[list[str], list[str]]   # Zutaten, Schritte als Freitext
 def has_image(recipe: dict) -> bool               # A19, GET /api/media/recipes/{id}/images/...
 def set_image(slug: str, data: bytes) -> None     # A19, PUT /api/recipes/{slug}/image, multipart
+def complete(slug: str, node: dict) -> bool       # PATCH der Zeiten und Notizen, wirft nie
 ```
+
+`complete` gibt es, weil `create/html-or-json` alle drei Zeiten und die Notizen verwirft
+(gemessen am 2026-11-27 gegen Mealie v3.31.0). Die Zeiten gehen als `prepTimeSeconds`,
+`performTimeSeconds` (aus `cookTime`) und `totalTimeSeconds`: mit den Textfeldern zeigte
+Mealie jede Zeit doppelt an, seine eigene Lesart und dahinter den Text.
 
 `set_image` und `has_image` sind am 2026-09-20 an der laufenden Anlage gemessen worden
 (Mealie v3.22.0), Einzelheiten im Moduldocstring: der Pfad samt beider Pflichtfelder aus
@@ -763,6 +824,11 @@ Deutsch, knapp, immer mit Grund. Beispiele, wörtlich zu verwenden:
 | Gescanntes PDF | `Import fehlgeschlagen` | `Dieses PDF enthält keinen lesbaren Text. Ein Foto der Seite funktioniert besser.` |
 | Datei zu gross oder falscher Typ | `Import fehlgeschlagen` | `Diese Datei kann ich nicht lesen: <Grund>` |
 | Kein Rezept auf dem Bild | `Import fehlgeschlagen` | `Auf dem Bild war kein Rezept zu erkennen.` |
+| Claude-Link geteilt | `Import fehlgeschlagen` | `Claude-Links kann ich nicht abrufen. Im Artefakt auf Kopieren tippen und den Text teilen, oder die JSON-Datei laden und teilen.` |
+| JSON nicht lesbar | `Import fehlgeschlagen` | `Das JSON ließ sich nicht lesen (Zeile <n>, Spalte <m>).` |
+| JSON ohne Rezept | `Import fehlgeschlagen` | `Im JSON steht kein Rezept nach schema.org ("@type": "Recipe").` |
+| JSON mit mehreren Rezepten | `Import fehlgeschlagen` | `Im JSON stehen <n> Rezepte. Bitte eins nach dem anderen teilen.` |
+| JSON-Rezept unvollständig | `Import fehlgeschlagen` | `Im JSON-Rezept fehlen die Zutaten (recipeIngredient).` - nennt jeden fehlenden Teil |
 
 Geparkt statt gescheitert (A20, 2026-09-20). Diese drei Fälle endeten bis dahin mit
 "Bitte später erneut teilen"; heute wird der Import automatisch wiederholt, und genau
@@ -831,7 +897,14 @@ umgangen.
 verzweigt nach der Art der Eingabe, statt in mehrere Kurzbefehle zu zerfallen - im
 Teilen-Menü soll ein einziger Eintrag stehen.
 
-1. Eingabe: URLs, Bilder, PDF-Dateien, Dateien. "Im Teilen-Menü anzeigen" ein.
+1. Eingabe: URLs, Bilder, PDF-Dateien, Dateien, Text. "Im Teilen-Menü anzeigen" ein.
+   Ohne Eingabe gestartet, nimmt der Kurzbefehl die Zwischenablage: so reicht in Claude
+   "Kopieren" und danach der Kurzbefehl.
+1a. **JSON-Zweig, vor allem anderen:** beginnt die Eingabe als Text mit `{` oder `[`,
+   oder ist die Dateiendung `json`, geht sie als Datei `rezept.json` wie im Datei-Zweig
+   an `POST /import/file`. Er muss vor dem URL-Zweig stehen, denn ein JSON-LD-Rezept
+   enthält `https://schema.org`, und "URLs aus Eingabe abrufen" fände diese Adresse.
+   Der Dienst erkennt JSON auch am Inhalt; Dateiname und Typ müssen also nicht stimmen.
 2. Verzweigung ohne Typabfrage: "URLs aus Eingabe abrufen" auf die Kurzbefehl-Eingabe.
    Mindestens eine Adresse heisst URL-Zweig, sonst Datei-Zweig; dort trennt
    "Details von Dateien abrufen" mit der Auswertung "Dateiendung" das PDF vom Bild. Eine
