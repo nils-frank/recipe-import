@@ -62,14 +62,14 @@
 - [x] 5.1 Update `DESIGN.md` §5 (JSON flow), §6 (`jsonld.py`, `document.py`, `classify`),
   §7 (the new messages) and §9 (shortcut branch), and `README.md`; verify no section still
   says uploads are only PDF and images
-- [ ] 5.2 In the homelab repository, update `setup-kurzbefehl.md` with the Text input type,
+- [x] 5.2 In the homelab repository, update `setup-kurzbefehl.md` with the Text input type,
   the clipboard fallback and the JSON branch ahead of the URL branch, as its own commit
   there
 
 ## 6. Verification
 
-- [ ] 6.1 Run `pytest -q` and `ruff check .` and verify both pass
-- [ ] 6.2 Run `openspec validate add-jsonld-recipe-import --strict` and verify it passes
+- [x] 6.1 Run `pytest -q` and `ruff check .` and verify both pass
+- [x] 6.2 Run `openspec validate add-jsonld-recipe-import --strict` and verify it passes
 - [x] 6.3 Run the changed code in a one-off container on the host against the live
   Mealie, with the push replaced and the picture stage off, upload the artifact's JSON as
   `text/plain`, and verify in the browser that the recipe shows its step names, each time
